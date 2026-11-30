@@ -9,3 +9,10 @@ npm-debug.log*
 .env
 .env.*
 !.env.example
+
+# Python machine learning
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+
