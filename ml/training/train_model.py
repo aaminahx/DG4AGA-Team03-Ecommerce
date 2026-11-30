@@ -29,6 +29,8 @@ MODEL_DIR = BASE_DIR / "models"
 
 DATA_FILE = DATA_DIR / "training_pairs.csv"
 MODEL_FILE = MODEL_DIR / "suitability_model.joblib"
+FALSE_POSITIVES_FILE = DATA_DIR / "false_positives.csv"
+FALSE_NEGATIVES_FILE = DATA_DIR / "false_negatives.csv"
 
 
 # --------------------------------------------------
@@ -128,9 +130,8 @@ y = df["suitable"].astype(int)
 # --------------------------------------------------
 # 5. Split by household
 # --------------------------------------------------
-# This ensures that products belonging to a household
-# in the test set do not leak into the training set
-# through the same household profile.
+# Keep all rows for a household together so the model
+# is evaluated on household profiles it did not train on.
 
 splitter = GroupShuffleSplit(
     n_splits=1,
@@ -232,11 +233,10 @@ model = Pipeline([
 # --------------------------------------------------
 # 8. Balance training examples
 # --------------------------------------------------
-# Oversample suitable examples in the training set.
+# Oversample suitable examples in the training set only.
 # The test set remains unchanged.
 
 train_data = X_train.copy()
-
 train_data["target"] = y_train.values
 
 majority = train_data[
@@ -313,6 +313,7 @@ print(
     classification_report(
         y_test,
         predictions,
+        labels=[0, 1],
         target_names=[
             "Unsuitable",
             "Suitable",
@@ -330,7 +331,124 @@ print(f"\nOverall accuracy: {accuracy:.2%}")
 
 
 # --------------------------------------------------
-# 11. Save trained model
+# 11. Inspect incorrect predictions
+# --------------------------------------------------
+# False positive: actual label is unsuitable (0),
+# but the model predicted suitable (1).
+#
+# False negative: actual label is suitable (1),
+# but the model predicted unsuitable (0).
+
+test_results = df.iloc[test_indices].copy()
+
+test_results["actual_suitable"] = y_test.to_numpy()
+test_results["predicted_suitable"] = predictions
+
+report_columns = [
+    "household_id",
+    "property",
+    "people",
+    "ownership",
+    "insulation",
+    "heating",
+    "priority",
+    "budget",
+    "product_id",
+    "product_name",
+    "product_category",
+    "product_price",
+    "product_type",
+    "product_description",
+    "product_specifications",
+    "product_energy_saving",
+    "product_drawbacks",
+    "actual_suitable",
+    "predicted_suitable",
+]
+
+# Keep only columns that exist in the dataset.
+report_columns = [
+    column
+    for column in report_columns
+    if column in test_results.columns
+]
+
+false_positives = test_results[
+    (test_results["actual_suitable"] == 0)
+    & (test_results["predicted_suitable"] == 1)
+][report_columns].copy()
+
+false_negatives = test_results[
+    (test_results["actual_suitable"] == 1)
+    & (test_results["predicted_suitable"] == 0)
+][report_columns].copy()
+
+print("\n" + "=" * 55)
+print(f"FALSE POSITIVES: {len(false_positives)}")
+print("Predicted suitable, but the generated label says unsuitable")
+print("=" * 55)
+
+if false_positives.empty:
+    print("No false positives in this test split.")
+else:
+    print(
+        false_positives[
+            [
+                column
+                for column in [
+                    "household_id",
+                    "priority",
+                    "budget",
+                    "product_name",
+                    "product_category",
+                    "product_price",
+                ]
+                if column in false_positives.columns
+            ]
+        ].to_string(index=False)
+    )
+
+    false_positives.to_csv(
+        FALSE_POSITIVES_FILE,
+        index=False,
+    )
+    print(f"\nFull false-positive details saved to: {FALSE_POSITIVES_FILE}")
+
+
+print("\n" + "=" * 55)
+print(f"FALSE NEGATIVES: {len(false_negatives)}")
+print("Predicted unsuitable, but the generated label says suitable")
+print("=" * 55)
+
+if false_negatives.empty:
+    print("No false negatives in this test split.")
+else:
+    print(
+        false_negatives[
+            [
+                column
+                for column in [
+                    "household_id",
+                    "priority",
+                    "budget",
+                    "product_name",
+                    "product_category",
+                    "product_price",
+                ]
+                if column in false_negatives.columns
+            ]
+        ].to_string(index=False)
+    )
+
+    false_negatives.to_csv(
+        FALSE_NEGATIVES_FILE,
+        index=False,
+    )
+    print(f"\nFull false-negative details saved to: {FALSE_NEGATIVES_FILE}")
+
+
+# --------------------------------------------------
+# 12. Save trained model
 # --------------------------------------------------
 
 MODEL_DIR.mkdir(
@@ -349,5 +467,6 @@ print("=" * 55)
 
 print("\nModel saved successfully:")
 print(MODEL_FILE)
+
 
 
