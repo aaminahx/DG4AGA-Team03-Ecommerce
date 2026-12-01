@@ -537,6 +537,8 @@ export default function ProductCatalogueClient({
                           id: String(product.id),
                           name: product.name,
                           price: Number(product.price),
+                          stock_quantity: Number(product.stock_quantity),
+                          image_url: product.image_url,
                         }}
                       />
                     </div>
@@ -634,3 +636,4 @@ export default function ProductCatalogueClient({
     </div>
   );
 }
+

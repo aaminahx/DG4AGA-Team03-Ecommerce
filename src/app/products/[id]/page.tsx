@@ -155,6 +155,8 @@ export default async function ProductDetailPage({ params }: PageProps) {
                   id: String(product.id),
                   name: product.name,
                   price: Number(product.price),
+                  stock_quantity: Number(product.stock_quantity),
+                  image_url: product.image_url,
                 }}
               />
             </div>
@@ -316,3 +318,4 @@ export default async function ProductDetailPage({ params }: PageProps) {
     </section>
   );
 }
+
