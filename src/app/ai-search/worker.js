@@ -14,7 +14,7 @@ function getExtractor() {
           self.postMessage({ type: "progress", progress });
         },
       }
-    );s
+    );
   }
 
   return extractorPromise;
