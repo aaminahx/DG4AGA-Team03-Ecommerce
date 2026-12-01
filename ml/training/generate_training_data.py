@@ -14,6 +14,17 @@ PRODUCTS_FILE = DATA_DIR / "products.csv"
 OUTPUT_FILE = DATA_DIR / "training_pairs.csv"
 
 
+# The supplied products.csv stores category_id rather than category_name.
+# Map the category IDs in this catalogue to the names used by the rules below.
+CATEGORY_ID_TO_NAME = {
+    "0d6b28e8-258f-4680-a082-8f3d81b7b17a": "Lighting",
+    "7854b0a8-0442-4b1c-ad7e-9c37d6c22b71": "Heating & Insulation",
+    "f7514927-e5df-420f-818e-88d7a408e594": "Smart Energy",
+    "fac9f18b-afb7-4def-ab4f-aa9f5112a86d": "Water Saving",
+    "fcbdccb9-c01e-44f3-95d3-1ca51b15e6d5": "Kitchen Appliances",
+}
+
+
 # --------------------------------------------------
 # Household profiles
 # --------------------------------------------------
@@ -704,6 +715,169 @@ def get_product_price(product):
 
 
 # --------------------------------------------------
+# Check whether product matches household characteristics
+# --------------------------------------------------
+
+def matches_household_context(household, product_text):
+    """
+    Reject products that clearly do not fit the household's
+    insulation, windows, loft or explicitly stated heating setup.
+
+    The quiz's loft answer is interpreted as whether loft insulation
+    is present: "No" means a loft exists but is not insulated;
+    "Not applicable" means there is no relevant loft space.
+    """
+
+    insulation = str(household.get("insulation", "")).strip().lower()
+    windows = str(household.get("windows", "")).strip().lower()
+    loft = str(household.get("loft", "")).strip().lower()
+    heating = str(household.get("heating", "")).strip().lower()
+    text = str(product_text).lower()
+
+    # Normalise common answer variants.
+    poor_insulation = insulation in {
+        "poor",
+        "poorly insulated",
+        "very poor",
+    }
+    single_glazed = windows in {"single glazed", "single-glazed"}
+    triple_glazed = windows in {
+        "triple glazed",
+        "triple-glazed",
+        "triple glazing",
+    }
+    loft_not_applicable = loft in {
+        "not applicable",
+        "n/a",
+        "no loft",
+        "does not have a loft",
+    }
+    loft_not_insulated = loft in {"no", "not insulated"}
+
+    # Products that specifically require a loft or attic space.
+    attic_access_terms = [
+        "attic ladder",
+        "attic stair",
+        "attic hatch",
+        "loft hatch",
+        "loft access",
+    ]
+    is_attic_access_product = any(
+        term in text for term in attic_access_terms
+    )
+
+    if is_attic_access_product and loft_not_applicable:
+        return False
+
+    # Loft-roll / loft-insulation materials are relevant when the
+    # household says its loft is not insulated. "Not applicable"
+    # is handled separately because there is no loft to insulate.
+    loft_insulation_terms = [
+        "loft insulation",
+        "loft roll",
+        "attic insulation",
+        "loft insulation roll",
+        "mineral wool",
+        "ceiling joist insulation",
+    ]
+    is_loft_insulation_material = any(
+        term in text for term in loft_insulation_terms
+    )
+
+    if is_loft_insulation_material and not (
+        loft_not_insulated or (poor_insulation and not loft_not_applicable)
+    ):
+        return False
+
+    # Identify products that reduce draughts or improve insulation.
+    # Include product wording used in the supplied catalogue, such as
+    # "pile tape draught seal".
+    insulation_product_terms = [
+        "insulation",
+        "draught excluder",
+        "draft excluder",
+        "draught proof",
+        "draft proof",
+        "draught seal",
+        "draft seal",
+        "pile tape",
+        "weatherstrip",
+        "weather strip",
+        "brush seal",
+        "gap seal",
+        "thermal curtain",
+        "heat retention",
+        "radiator reflector",
+        "door seal",
+        "window seal",
+        "window insulation",
+        "pipe insulation",
+    ]
+    is_insulation_product = any(
+        term in text for term in insulation_product_terms
+    )
+
+    # Only label these products suitable where the answers show a
+    # plausible heat-loss problem. "Average" by itself is not enough.
+    has_insulation_issue = (
+        poor_insulation
+        or single_glazed
+        or loft_not_insulated
+    )
+
+    if is_insulation_product and not has_insulation_issue:
+        return False
+
+    # Window insulation film/seals are not recommended for triple-
+    # glazed windows under this conservative rule.
+    window_product_terms = [
+        "window insulation",
+        "window insulation film",
+        "window insulating film",
+        "window seal",
+        "window sealing",
+    ]
+    is_window_product = any(
+        term in text for term in window_product_terms
+    )
+
+    if is_window_product and triple_glazed:
+        return False
+
+    # Enforce heating compatibility only when the product text makes
+    # an explicit exclusive requirement. Generic "boiler" or
+    # "thermostat" wording is not enough to infer compatibility.
+    gas_only_terms = [
+        "gas boiler only",
+        "only compatible with gas boilers",
+        "for gas boilers only",
+        "gas heating systems only",
+    ]
+    heat_pump_only_terms = [
+        "heat pump only",
+        "only compatible with heat pumps",
+        "for heat pumps only",
+        "heat pump systems only",
+    ]
+
+    requires_gas_only = any(term in text for term in gas_only_terms)
+    requires_heat_pump_only = any(
+        term in text for term in heat_pump_only_terms
+    )
+
+    household_has_gas = "gas" in heating
+    household_has_heat_pump = "heat pump" in heating
+
+    if requires_gas_only and not household_has_gas:
+        return False
+
+    if requires_heat_pump_only and not household_has_heat_pump:
+        return False
+
+    return True
+
+
+# --------------------------------------------------
 # Calculate suitability label
 # 1 = suitable
 # 0 = unsuitable
@@ -733,6 +907,11 @@ def calculate_suitability(household, product):
         priority,
         product_category,
     ):
+        return 0
+
+    # Check whether the product also fits the household's
+    # insulation, windows, loft and heating-system answers.
+    if not matches_household_context(household, product_text):
         return 0
 
     # Check product price against household budget.
@@ -770,6 +949,33 @@ def main():
         )
 
     products = pd.read_csv(PRODUCTS_FILE)
+
+    # Resolve category names from category_id when category_name is absent.
+    # This matches the structure of the supplied products.csv.
+    if "category_name" not in products.columns:
+        if "category_id" not in products.columns:
+            raise ValueError(
+                "Products file must contain either category_name or category_id."
+            )
+
+        products["category_name"] = (
+            products["category_id"]
+            .astype(str)
+            .map(CATEGORY_ID_TO_NAME)
+            .fillna("")
+        )
+
+        unknown_categories = sorted(
+            products.loc[
+                products["category_name"] == "", "category_id"
+            ].dropna().astype(str).unique().tolist()
+        )
+
+        if unknown_categories:
+            print(
+                "Warning: category names could not be mapped for category IDs: "
+                + ", ".join(unknown_categories)
+            )
 
     # Use active products only when the column exists.
     if "is_active" in products.columns:
@@ -904,5 +1110,4 @@ def main():
 if __name__ == "__main__":
     main()
 
-
-
+    

@@ -1,16 +1,17 @@
 
 import os
 from pathlib import Path
+from typing import Any
 
 import joblib
 import pandas as pd
+
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel
-from typing import Any
 
 
 # --------------------------------------------------
-# Load the trained model
+# 1. Load the trained model
 # --------------------------------------------------
 
 BASE_DIR = Path(__file__).resolve().parents[1]
@@ -28,7 +29,7 @@ app = FastAPI(
 
 
 # --------------------------------------------------
-# Request format
+# 2. Request format
 # --------------------------------------------------
 
 class PredictionRequest(BaseModel):
@@ -37,7 +38,7 @@ class PredictionRequest(BaseModel):
 
 
 # --------------------------------------------------
-# Map actual quiz answers to training values
+# 3. Map actual quiz answers to training values
 # --------------------------------------------------
 
 def map_answers(answers):
@@ -45,68 +46,129 @@ def map_answers(answers):
     if len(answers) != 11:
         raise ValueError("Expected exactly 11 quiz answers.")
 
-    property_value = {
+    # Property
+    property_mapping = {
         "House": "Detached house",
+        "Detached house": "Detached house",
+        "Semi-detached house": "Semi-detached house",
+        "Terraced house": "Terraced house",
+        "Flat": "Flat",
         "Flat / Apartment": "Flat",
-        "Bungalow": "Other",
+        "Apartment": "Flat",
+        "Bungalow": "Bungalow",
         "Other": "Other",
-    }.get(answers[0], "Unknown")
+    }
 
-    people_value = {
+    property_value = property_mapping.get(
+        answers[0], "Unknown"
+    )
+
+    # Number of people
+    people_mapping = {
         "1 person": "1-2 people",
         "2 people": "1-2 people",
+        "1-2 people": "1-2 people",
+        "1–2 people": "1-2 people",
+        "3-4 people": "3-4 people",
         "3–4 people": "3-4 people",
         "5 or more people": "5+ people",
-    }.get(answers[1], "Unknown")
+        "5+ people": "5+ people",
+    }
 
+    people_value = people_mapping.get(
+        answers[1], "Unknown"
+    )
+
+    # Ownership
     ownership_value = (
         "Own" if answers[2] == "Own" else
         "Rent" if answers[2] in [
             "Rent privately",
             "Rent from a council / housing association",
+            "Rent",
         ] else "Unknown"
     )
 
-    insulation_value = {
+    # Insulation
+    insulation_mapping = {
         "Very well insulated": "Good",
         "Fairly well insulated": "Average",
         "Poorly insulated": "Poor",
         "Not sure": "Unknown",
-    }.get(answers[3], "Unknown")
+    }
 
-    windows_value = {
+    insulation_value = insulation_mapping.get(
+        answers[3], "Unknown"
+    )
+
+    # Windows
+    windows_mapping = {
         "Single glazed": "Single glazed",
         "Double glazed": "Double glazed",
-        "Triple glazed": "Unknown",
+        "Triple glazed": "Triple glazed",
         "Not sure": "Unknown",
-    }.get(answers[4], "Unknown")
+    }
 
-    loft_value = {
+    windows_value = windows_mapping.get(
+        answers[4], "Unknown"
+    )
+
+    # Loft insulation
+    loft_mapping = {
         "Yes": "Yes",
         "No": "No",
         "Not applicable": "Not applicable",
         "Not sure": "Unknown",
-    }.get(answers[5], "Unknown")
+    }
 
-    heating_value = {
+    loft_value = loft_mapping.get(
+        answers[5], "Unknown"
+    )
+
+    # Heating
+    heating_mapping = {
         "Gas central heating": "Gas central heating",
         "Electric heating": "Electric heating",
-        "Heat pump": "Unknown",
-        "Other": "Unknown",
+        "Heat pump": "Heat pump",
+        "Oil heating": "Oil heating",
+        "Other": "Other",
         "Not sure": "Unknown",
-    }.get(answers[6], "Unknown")
+    }
 
+    heating_value = heating_mapping.get(
+        answers[6], "Unknown"
+    )
+
+    # Monthly energy bill is answers[7].
+    # It is not currently a feature in the trained model.
+
+    # Smart meter
     smart_meter_value = answers[8]
 
+    if smart_meter_value not in [
+        "Yes",
+        "No",
+        "Not sure",
+    ]:
+        smart_meter_value = "Unknown"
+
+    # Priority
     priority_value = answers[9]
 
-    budget_value = {
+    # Budget
+    budget_mapping = {
         "Under £20": "Under £20",
         "£20–£50": "£20-£50",
+        "£20-£50": "£20-£50",
         "£50–£100": "£50-£100",
+        "£50-£100": "£50-£100",
         "£100+": "£100+",
         "No fixed budget": "No fixed budget",
-    }.get(answers[10], "No fixed budget")
+    }
+
+    budget_value = budget_mapping.get(
+        answers[10], "No fixed budget"
+    )
 
     return {
         "property": property_value,
@@ -123,7 +185,42 @@ def map_answers(answers):
 
 
 # --------------------------------------------------
-# Build the same product text used during training
+# 4. Extract product category safely
+# --------------------------------------------------
+
+def get_category_name(product):
+
+    # Use an explicit category_name if supplied.
+    category_name = product.get("category_name")
+
+    if isinstance(category_name, str) and category_name.strip():
+        return category_name.strip()
+
+    category = product.get("category")
+
+    # Supabase relationship returned as a dictionary.
+    if isinstance(category, dict):
+        return str(category.get("name") or "Unknown")
+
+    # Supabase relationship returned as a list.
+    if isinstance(category, list):
+        names = [
+            str(item.get("name"))
+            for item in category
+            if isinstance(item, dict) and item.get("name")
+        ]
+
+        return names[0] if names else "Unknown"
+
+    # Category supplied directly as text.
+    if isinstance(category, str) and category.strip():
+        return category.strip()
+
+    return "Unknown"
+
+
+# --------------------------------------------------
+# 5. Build product text used during training
 # --------------------------------------------------
 
 def build_product_text(product):
@@ -137,17 +234,19 @@ def build_product_text(product):
     ]
 
     return " ".join(
-        str(value) if value is not None else ""
+        str(value)
         for value in fields
+        if value is not None
     )
 
 
 # --------------------------------------------------
-# Health check
+# 6. Health check
 # --------------------------------------------------
 
 @app.get("/")
 def health():
+
     return {
         "status": "online",
         "service": "EcoHome Product Suitability API",
@@ -155,7 +254,7 @@ def health():
 
 
 # --------------------------------------------------
-# Predict product suitability
+# 7. Predict product suitability
 # --------------------------------------------------
 
 @app.post("/predict")
@@ -167,29 +266,35 @@ def predict(
     expected_key = os.getenv("API_KEY")
 
     if expected_key and x_api_key != expected_key:
-        raise HTTPException(status_code=401, detail="Unauthorised")
+        raise HTTPException(
+            status_code=401,
+            detail="Unauthorised",
+        )
 
     try:
+
         household = map_answers(request.answers)
 
         if not request.products:
-            return {"recommendations": []}
+            return {
+                "recommendations": [],
+            }
 
         rows = []
 
         for product in request.products:
 
-            category = product.get("category") or {}
-
-            if isinstance(category, dict):
-                category_name = category.get("name", "Unknown")
-            else:
-                category_name = str(category)
+            try:
+                product_price = float(
+                    product.get("price") or 0
+                )
+            except (TypeError, ValueError):
+                product_price = 0
 
             row = {
                 **household,
-                "product_category": category_name,
-                "product_price": product.get("price", 0) or 0,
+                "product_category": get_category_name(product),
+                "product_price": product_price,
                 "product_text": build_product_text(product),
             }
 
@@ -207,6 +312,7 @@ def predict(
             request.products,
             probabilities[:, suitable_index],
         ):
+
             results.append({
                 "id": product.get("id"),
                 "name": product.get("name"),
@@ -214,7 +320,9 @@ def predict(
                 "price": product.get("price"),
                 "image_url": product.get("image_url"),
                 "category": product.get("category"),
-                "suitability_score": round(float(probability), 4),
+                "suitability_score": round(
+                    float(probability), 4
+                ),
             })
 
         results.sort(
@@ -231,9 +339,13 @@ def predict(
             ),
         }
 
+    except HTTPException:
+        raise
+
     except Exception as error:
         raise HTTPException(
             status_code=500,
             detail=f"Prediction failed: {str(error)}",
         )
+
 
