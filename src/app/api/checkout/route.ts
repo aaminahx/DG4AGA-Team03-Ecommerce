@@ -30,35 +30,36 @@ export async function POST(request: Request) {
         { status: 401 }
       );
     }
+
     // Verify the customer's account status.
-const { data: profile, error: profileError } =
-  await supabase
-    .from("profiles")
-    .select("is_suspended")
-    .eq("id", user.id)
-    .single();
+    const { data: profile, error: profileError } =
+      await supabase
+        .from("profiles")
+        .select("is_suspended")
+        .eq("id", user.id)
+        .single();
 
-// Fail securely if account verification is unavailable.
-if (profileError || !profile) {
-  return NextResponse.json(
-    {
-      error:
-        "We could not verify your account status. Please try again later.",
-    },
-    { status: 503 }
-  );
-}
+    // Fail securely if account verification is unavailable.
+    if (profileError || !profile) {
+      return NextResponse.json(
+        {
+          error:
+            "We could not verify your account status. Please try again later.",
+        },
+        { status: 503 }
+      );
+    }
 
-// Prevent suspended customers from placing orders.
-if (profile.is_suspended !== false) {
-  return NextResponse.json(
-    {
-      error:
-        "Your account has been suspended. Please contact EcoHome customer support.",
-    },
-    { status: 403 }
-  );
-}
+    // Prevent suspended customers from placing orders.
+    if (profile.is_suspended !== false) {
+      return NextResponse.json(
+        {
+          error:
+            "Your account has been suspended. Please contact EcoHome customer support.",
+        },
+        { status: 403 }
+      );
+    }
 
     // Limit request size to avoid oversized payloads.
     const rawBody = await request.text();
@@ -128,8 +129,8 @@ if (profile.is_suspended !== false) {
       );
     }
 
-    // Database function validates prices, stock,
-    // customer information and duplicate requests.
+    // Database function remains responsible for validating:
+    // prices, stock, customer information and duplicate requests.
     const { data: orderId, error } = await supabase.rpc(
       "place_simulated_order",
       {
@@ -143,7 +144,7 @@ if (profile.is_suspended !== false) {
     );
 
     if (error) {
-        if (error.code === "42501") {
+      if (error.code === "42501") {
         return NextResponse.json(
           {
             error:
@@ -152,18 +153,37 @@ if (profile.is_suspended !== false) {
           { status: 403 }
         );
       }
+
       console.error("Checkout database error:", {
-  code: error.code,
-  message: error.message,
-  details: error.details,
-  hint: error.hint,
-});
+        code: error.code,
+        message: error.message,
+        details: error.details,
+        hint: error.hint,
+      });
+
+      // Only classify the error as a stock problem when
+      // the database error provides evidence of insufficient stock.
+      const stockErrorText = [
+        error.message,
+        error.details,
+        error.hint,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+
+      const isStockError =
+        stockErrorText.includes("insufficient stock") ||
+        stockErrorText.includes("not enough stock") ||
+        stockErrorText.includes("out of stock") ||
+        stockErrorText.includes("insufficient quantity") ||
+        stockErrorText.includes("stock changed during checkout");
 
       return NextResponse.json(
         {
-          error:
-            "We couldn't place your order. Please check " +
-            "your details and product availability.",
+          error: isStockError
+            ? "One or more products do not have enough stock available. Please update your basket and try again."
+            : "We couldn't place your order. Please check your details and product availability.",
         },
         { status: 400 }
       );
@@ -186,3 +206,5 @@ if (profile.is_suspended !== false) {
     );
   }
 }
+
+
