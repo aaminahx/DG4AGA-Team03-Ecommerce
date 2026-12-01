@@ -29,8 +29,6 @@ MODEL_DIR = BASE_DIR / "models"
 
 DATA_FILE = DATA_DIR / "training_pairs.csv"
 MODEL_FILE = MODEL_DIR / "suitability_model.joblib"
-FALSE_POSITIVES_FILE = DATA_DIR / "false_positives.csv"
-FALSE_NEGATIVES_FILE = DATA_DIR / "false_negatives.csv"
 
 
 # --------------------------------------------------
@@ -130,8 +128,9 @@ y = df["suitable"].astype(int)
 # --------------------------------------------------
 # 5. Split by household
 # --------------------------------------------------
-# Keep all rows for a household together so the model
-# is evaluated on household profiles it did not train on.
+
+# This ensures that households in the test set
+# are not also present in the training set.
 
 splitter = GroupShuffleSplit(
     n_splits=1,
@@ -233,10 +232,12 @@ model = Pipeline([
 # --------------------------------------------------
 # 8. Balance training examples
 # --------------------------------------------------
-# Oversample suitable examples in the training set only.
+
+# Oversample suitable examples in the training set.
 # The test set remains unchanged.
 
 train_data = X_train.copy()
+
 train_data["target"] = y_train.values
 
 majority = train_data[
@@ -313,7 +314,6 @@ print(
     classification_report(
         y_test,
         predictions,
-        labels=[0, 1],
         target_names=[
             "Unsuitable",
             "Suitable",
@@ -331,26 +331,41 @@ print(f"\nOverall accuracy: {accuracy:.2%}")
 
 
 # --------------------------------------------------
-# 11. Inspect incorrect predictions
+# 11. Export false positives and false negatives
 # --------------------------------------------------
-# False positive: actual label is unsuitable (0),
-# but the model predicted suitable (1).
-#
-# False negative: actual label is suitable (1),
-# but the model predicted unsuitable (0).
+
+# Keep the original household and product information
+# alongside each incorrect prediction.
 
 test_results = df.iloc[test_indices].copy()
 
-test_results["actual_suitable"] = y_test.to_numpy()
-test_results["predicted_suitable"] = predictions
+test_results["actual"] = y_test.values
+test_results["predicted"] = predictions
 
-report_columns = [
+# Get the model's score for the suitable class.
+
+class_labels = list(
+    model.named_steps["classifier"].classes_
+)
+
+suitable_class_index = class_labels.index(1)
+
+test_results["predicted_suitability_score"] = (
+    model.predict_proba(X_test)[:, suitable_class_index]
+)
+
+# Include household answers and product details.
+
+diagnostic_columns = [
     "household_id",
     "property",
     "people",
     "ownership",
     "insulation",
+    "windows",
+    "loft",
     "heating",
+    "smart_meter",
     "priority",
     "budget",
     "product_id",
@@ -361,90 +376,47 @@ report_columns = [
     "product_description",
     "product_specifications",
     "product_energy_saving",
-    "product_drawbacks",
-    "actual_suitable",
-    "predicted_suitable",
+    "suitable",
+    "actual",
+    "predicted",
+    "predicted_suitability_score",
 ]
 
-# Keep only columns that exist in the dataset.
-report_columns = [
+diagnostic_columns = [
     column
-    for column in report_columns
+    for column in diagnostic_columns
     if column in test_results.columns
 ]
 
+# False positives:
+# Actually unsuitable, but predicted suitable.
+
 false_positives = test_results[
-    (test_results["actual_suitable"] == 0)
-    & (test_results["predicted_suitable"] == 1)
-][report_columns].copy()
+    (test_results["actual"] == 0)
+    & (test_results["predicted"] == 1)
+][diagnostic_columns]
+
+# False negatives:
+# Actually suitable, but predicted unsuitable.
 
 false_negatives = test_results[
-    (test_results["actual_suitable"] == 1)
-    & (test_results["predicted_suitable"] == 0)
-][report_columns].copy()
+    (test_results["actual"] == 1)
+    & (test_results["predicted"] == 0)
+][diagnostic_columns]
 
-print("\n" + "=" * 55)
-print(f"FALSE POSITIVES: {len(false_positives)}")
-print("Predicted suitable, but the generated label says unsuitable")
-print("=" * 55)
+false_positives.to_csv(
+    DATA_DIR / "false_positives.csv",
+    index=False,
+)
 
-if false_positives.empty:
-    print("No false positives in this test split.")
-else:
-    print(
-        false_positives[
-            [
-                column
-                for column in [
-                    "household_id",
-                    "priority",
-                    "budget",
-                    "product_name",
-                    "product_category",
-                    "product_price",
-                ]
-                if column in false_positives.columns
-            ]
-        ].to_string(index=False)
-    )
+false_negatives.to_csv(
+    DATA_DIR / "false_negatives.csv",
+    index=False,
+)
 
-    false_positives.to_csv(
-        FALSE_POSITIVES_FILE,
-        index=False,
-    )
-    print(f"\nFull false-positive details saved to: {FALSE_POSITIVES_FILE}")
-
-
-print("\n" + "=" * 55)
-print(f"FALSE NEGATIVES: {len(false_negatives)}")
-print("Predicted unsuitable, but the generated label says suitable")
-print("=" * 55)
-
-if false_negatives.empty:
-    print("No false negatives in this test split.")
-else:
-    print(
-        false_negatives[
-            [
-                column
-                for column in [
-                    "household_id",
-                    "priority",
-                    "budget",
-                    "product_name",
-                    "product_category",
-                    "product_price",
-                ]
-                if column in false_negatives.columns
-            ]
-        ].to_string(index=False)
-    )
-
-    false_negatives.to_csv(
-        FALSE_NEGATIVES_FILE,
-        index=False,
-    )
-    print(f"\nFull false-negative details saved to: {FALSE_NEGATIVES_FILE}")
+print("\nPrediction error files saved:")
+print(f"False positives: {len(false_positives)}")
+print(f"False negatives: {len(false_negatives)}")
 
 
 # --------------------------------------------------
@@ -467,6 +439,8 @@ print("=" * 55)
 
 print("\nModel saved successfully:")
 print(MODEL_FILE)
+
+
 
 
 

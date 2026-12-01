@@ -13,11 +13,13 @@ type Product = {
   product_type?: string | null;
   specifications?: string | null;
   energy_saving?: string | null;
+  semantic_score?: number | null;
   category: { name: string } | null;
 };
 
 type RecommendedProduct = Product & {
   suitability_score: number;
+  combined_score: number;
 };
 
 type Category = {
@@ -127,6 +129,91 @@ function createSearchQuery(answers: string[]) {
     `Smart meter: ${smartMeter}.`,
     `Product budget: ${budget}.`,
   ].join(" ");
+}
+
+// Reusable score display.
+function ScoreDisplay({
+  label,
+  value,
+  description,
+  percentage = true,
+}: {
+  label: string;
+  value: number | null | undefined;
+  description: string;
+  percentage?: boolean;
+}) {
+  const validScore =
+    typeof value === "number" && Number.isFinite(value);
+
+  const displayValue = validScore
+    ? percentage
+      ? `${(value * 100).toFixed(1)}%`
+      : value.toFixed(3)
+    : "Unavailable";
+
+  const barWidth =
+    validScore && percentage
+      ? Math.max(0, Math.min(100, value * 100))
+      : 0;
+
+  return (
+    <div style={{ marginTop: "12px" }}>
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          gap: "10px",
+          marginBottom: "5px",
+        }}
+      >
+        <strong style={{ fontSize: "13px" }}>
+          {label}
+        </strong>
+
+        <strong
+          style={{
+            fontSize: "14px",
+            color: "#0d8278",
+          }}
+        >
+          {displayValue}
+        </strong>
+      </div>
+
+      {percentage && (
+        <div
+          style={{
+            height: "8px",
+            background: "#e5e7eb",
+            borderRadius: "10px",
+            overflow: "hidden",
+          }}
+        >
+          <div
+            style={{
+              width: `${barWidth}%`,
+              height: "100%",
+              background: "#279b78",
+              borderRadius: "10px",
+            }}
+          />
+        </div>
+      )}
+
+      <p
+        style={{
+          fontSize: "11px",
+          color: "#64748b",
+          margin: "5px 0 0",
+          lineHeight: 1.4,
+        }}
+      >
+        {description}
+      </p>
+    </div>
+  );
 }
 
 export default function RecommendationsPage() {
@@ -304,10 +391,15 @@ export default function RecommendationsPage() {
           `Found ${semanticResults.length} relevant products. Ranking household suitability...`
         );
 
-        // STEP 3: Send candidate IDs to the neural network API.
+        // STEP 3: Send candidate IDs and semantic scores to the API.
         const candidateIds = semanticResults.map((product) =>
           String(product.id)
         );
+
+        const semanticScores = semanticResults.map((product) => ({
+          id: String(product.id),
+          semantic_score: product.semantic_score,
+        }));
 
         const recommendationResponse = await fetch(
           "/api/recommendations",
@@ -319,6 +411,7 @@ export default function RecommendationsPage() {
             body: JSON.stringify({
               answers,
               candidateIds,
+              semanticScores,
             }),
             signal: controller.signal,
           }
@@ -435,7 +528,15 @@ export default function RecommendationsPage() {
 
   return (
     <main className="section">
-      <div style={{ maxWidth: "1100px", margin: "40px auto" }}>
+      <div
+        style={{
+          width: "100%",
+          maxWidth: "1800px",
+          margin: "30px auto",
+          padding: "0 10px",
+          boxSizing: "border-box",
+        }}
+      >
         <span className="eco-eyebrow">
           Your personalised energy plan
         </span>
@@ -447,20 +548,45 @@ export default function RecommendationsPage() {
           worth exploring to help make your home more energy efficient.
         </p>
 
+        {/* EcoHome navy and yellow priority box */}
         <div
           style={{
-            background: "#e5f4f1",
-            padding: "20px",
+            background: "#102747",
+            color: "#ffffff",
+            padding: "24px",
             borderRadius: "12px",
             margin: "25px 0",
+            borderLeft: "6px solid #ffbf00",
           }}
         >
-          <h2>Your main priority</h2>
+          <h2
+            style={{
+              color: "#ffbf00",
+              marginTop: 0,
+            }}
+          >
+            Your main priority
+          </h2>
 
-          <p>{priority}</p>
+          <p
+            style={{
+              fontSize: "22px",
+              fontWeight: "700",
+            }}
+          >
+            {priority}
+          </p>
 
-          <p>
-            Your selected product budget: <strong>{budget}</strong>
+          <p
+            style={{
+              color: "#ffffff",
+              marginBottom: 0,
+            }}
+          >
+            Your selected product budget:{" "}
+            <strong style={{ color: "#ffbf00" }}>
+              {budget}
+            </strong>
           </p>
         </div>
 
@@ -469,14 +595,16 @@ export default function RecommendationsPage() {
 
           <p>
             Semantic AI search identifies relevant products within
-            your priority categories. Our neural network then ranks
-            those products according to your household answers.
+            your priority categories. Our neural network then assesses
+            their suitability for your household. Both scores contribute
+            to the final combined recommendation ranking.
           </p>
 
           <p style={{ fontSize: "13px", color: "#64748b" }}>
-            Suitability scores are experimental ranking signals
-            generated from synthetic training data. They are not
-            verified probabilities of energy savings or financial savings.
+            These scores are experimental ranking signals generated
+            using a semantic search model and synthetic training data.
+            They are not verified probabilities of energy savings
+            or financial savings.
           </p>
 
           {loadingProducts && (
@@ -495,13 +623,14 @@ export default function RecommendationsPage() {
               </p>
             )}
 
+          {/* Three product cards per row */}
           <div
             style={{
               display: "grid",
-              gridTemplateColumns:
-                "repeat(auto-fit, minmax(230px, 1fr))",
-              gap: "20px",
+              gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+              gap: "18px",
               marginTop: "22px",
+              width: "100%",
             }}
           >
             {products.map((product) => (
@@ -550,7 +679,10 @@ export default function RecommendationsPage() {
                   }}
                 >
                   <span
-                    style={{ fontSize: "13px", color: "#64748b" }}
+                    style={{
+                      fontSize: "13px",
+                      color: "#64748b",
+                    }}
                   >
                     {product.category?.name ?? "EcoHome product"}
                   </span>
@@ -567,10 +699,53 @@ export default function RecommendationsPage() {
                     £{Number(product.price).toFixed(2)}
                   </strong>
 
-                  <p style={{ fontSize: "13px", color: "#0d8278" }}>
-                    Experimental suitability score:{" "}
-                    {(product.suitability_score * 100).toFixed(1)}%
-                  </p>
+                  <div
+                    style={{
+                      borderTop: "1px solid #e5e7eb",
+                      paddingTop: "12px",
+                      marginTop: "8px",
+                    }}
+                  >
+                    <h4
+                      style={{
+                        margin: "0 0 12px",
+                        fontSize: "15px",
+                        color: "#102747",
+                      }}
+                    >
+                      AI recommendation scores
+                    </h4>
+
+                    <ScoreDisplay
+                      label="Semantic similarity"
+                      value={product.semantic_score}
+                      percentage={false}
+                      description="Raw similarity between the quiz search and product description. Higher is more similar."
+                    />
+
+                    <ScoreDisplay
+                      label="Household suitability"
+                      value={product.suitability_score}
+                      description="Neural network suitability ranking signal."
+                    />
+
+                    {/* Yellow combined recommendation score box */}
+                    <div
+                      style={{
+                        marginTop: "16px",
+                        padding: "12px",
+                        background: "#e5f4f1",
+                        borderRadius: "8px",
+                        border: "1px solid #b7e4d7",
+                      }}
+                    >
+                      <ScoreDisplay
+                        label="Combined recommendation score"
+                        value={product.combined_score}
+                        description="50% normalised semantic relevance and 50% household suitability."
+                      />
+                    </div>
+                  </div>
 
                   <Link
                     href={`/products/${product.id}`}
@@ -595,7 +770,7 @@ export default function RecommendationsPage() {
             style={{
               display: "grid",
               gridTemplateColumns:
-                "repeat(auto-fit, minmax(230px, 1fr))",
+                "repeat(auto-fit, minmax(min(100%, 350px), 1fr))",
               gap: "20px",
               marginTop: "20px",
             }}

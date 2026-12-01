@@ -43,22 +43,35 @@ type Product = {
     | null;
 };
 
+type SemanticScore = {
+  id: string;
+  semantic_score: number;
+};
+
+type RecommendedProduct = Product & {
+  suitability_score: number;
+};
+
 const PRIORITY_CATEGORIES: Record<string, string[]> = {
   "Reduce heating costs": [
     "Heating & Insulation",
     "Smart Energy",
   ],
+
   "Reduce electricity usage": [
     "Lighting",
     "Smart Energy",
     "Kitchen Appliances",
   ],
+
   "Improve insulation": [
     "Heating & Insulation",
   ],
+
   "Reduce water usage": [
     "Water Saving",
   ],
+
   "Make my home more energy efficient": [
     "Heating & Insulation",
     "Lighting",
@@ -283,7 +296,6 @@ function passesSuitabilityFilters(
   const budget = answers[10];
   const ownership = answers[2];
 
-  // Handle either an array or a single category object.
   const category = Array.isArray(product.category)
     ? product.category[0]?.name?.trim() ?? ""
     : product.category?.name?.trim() ?? "";
@@ -368,8 +380,10 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const { answers, candidateIds } = body;
 
+    const { answers, candidateIds, semanticScores } = body;
+
+    // Validate quiz answers.
     if (
       !Array.isArray(answers) ||
       answers.length !== 11 ||
@@ -383,6 +397,7 @@ export async function POST(request: Request) {
       );
     }
 
+    // Validate candidate product IDs.
     if (
       !Array.isArray(candidateIds) ||
       candidateIds.length === 0 ||
@@ -392,6 +407,27 @@ export async function POST(request: Request) {
     ) {
       return NextResponse.json(
         { error: "Valid candidate product IDs are required." },
+        { status: 400 }
+      );
+    }
+
+    // Validate semantic scores.
+    if (
+      !Array.isArray(semanticScores) ||
+      semanticScores.length === 0 ||
+      !semanticScores.every(
+        (item: unknown) =>
+          typeof item === "object" &&
+          item !== null &&
+          typeof (item as { id?: unknown }).id === "string" &&
+          typeof (item as { semantic_score?: unknown }).semantic_score === "number" &&
+          Number.isFinite(
+            (item as { semantic_score: number }).semantic_score
+          )
+      )
+    ) {
+      return NextResponse.json(
+        { error: "Valid semantic scores are required." },
         { status: 400 }
       );
     }
@@ -417,6 +453,14 @@ export async function POST(request: Request) {
 
     const uniqueIds = [...new Set(candidateIds)];
 
+    const semanticScoreMap = new Map<string, number>(
+      (semanticScores as SemanticScore[]).map((item) => [
+        item.id,
+        item.semantic_score,
+      ])
+    );
+
+    // Retrieve candidate products from Supabase.
     const { data: products, error } = await supabase
       .from("products")
       .select(MODEL_PRODUCT_FIELDS)
@@ -439,11 +483,17 @@ export async function POST(request: Request) {
       );
     }
 
-    // Apply category, keyword, budget and renter filters.
-    const eligibleProducts = (products as Product[]).filter(
-      (product) =>
+    // Apply existing category, keyword, budget and renter filters.
+    // Restore semantic order after the Supabase query.
+    const eligibleProducts = (products as Product[])
+      .filter((product) =>
         passesSuitabilityFilters(product, answers)
-    );
+      )
+      .sort(
+        (a, b) =>
+          candidateIds.indexOf(String(a.id)) -
+          candidateIds.indexOf(String(b.id))
+      );
 
     if (eligibleProducts.length === 0) {
       return NextResponse.json(
@@ -488,7 +538,72 @@ export async function POST(request: Request) {
 
     const result = await modelResponse.json();
 
-    return NextResponse.json(result);
+    // Combine semantic relevance and household suitability.
+    const recommendations: RecommendedProduct[] =
+      Array.isArray(result.recommendations)
+        ? result.recommendations
+        : [];
+
+    const eligibleSemanticScores = eligibleProducts
+      .map((product) =>
+        semanticScoreMap.get(String(product.id))
+      )
+      .filter(
+        (score): score is number =>
+          typeof score === "number" &&
+          Number.isFinite(score)
+      );
+
+    if (eligibleSemanticScores.length === 0) {
+      return NextResponse.json(
+        {
+          error: "Semantic scores could not be matched to eligible products.",
+        },
+        { status: 400 }
+      );
+    }
+
+    const minSemanticScore = Math.min(
+      ...eligibleSemanticScores
+    );
+
+    const maxSemanticScore = Math.max(
+      ...eligibleSemanticScores
+    );
+
+    const rankedRecommendations = recommendations
+      .map((product) => {
+        const semanticScore = semanticScoreMap.get(
+          String(product.id)
+        );
+
+        const normalisedSemanticScore =
+          semanticScore === undefined
+            ? 0
+            : maxSemanticScore === minSemanticScore
+              ? 0.5
+              : (semanticScore - minSemanticScore) /
+                (maxSemanticScore - minSemanticScore);
+
+        const combinedScore =
+          0.5 * normalisedSemanticScore +
+          0.5 * product.suitability_score;
+
+        return {
+          ...product,
+          semantic_score: semanticScore ?? null,
+          combined_score: combinedScore,
+        };
+      })
+      .sort(
+        (a, b) => b.combined_score - a.combined_score
+      )
+      .slice(0, 6);
+
+    return NextResponse.json({
+      ...result,
+      recommendations: rankedRecommendations,
+    });
   } catch (error) {
     console.error("Recommendation API error:", error);
 
@@ -498,5 +613,4 @@ export async function POST(request: Request) {
     );
   }
 }
-
 
