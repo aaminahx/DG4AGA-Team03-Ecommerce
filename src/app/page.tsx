@@ -17,7 +17,7 @@ const categoryCards = [
   },
   {
     title: "Smart Energy",
-    href: "/products?category=Heating",
+    href: "/products?category=Smart%20Energy",
     className: "category-smart",
     alt: "Energy monitoring and smart home devices",
   },
@@ -29,7 +29,7 @@ const categoryCards = [
   },
   {
     title: "Kitchen Appliances",
-    href: "/products?category=Home%20%26%20Kitchen",
+    href: "/products?category=Kitchen%20Appliances",
     className: "category-kitchen",
     alt: "Energy-conscious kitchen appliances",
   },
