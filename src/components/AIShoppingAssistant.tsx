@@ -9,6 +9,7 @@ import {
 } from "react";
 
 import type { Product } from "@/lib/types";
+import { useSemanticProductSearch } from "@/lib/useSemanticProductSearch";
 
 type RankedProduct = Product & {
   score: number;
@@ -53,15 +54,15 @@ export default function AIShoppingAssistant({
   onClose,
   onOpen,
 }: Props) {
-  const workerRef = useRef<Worker | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const windowRef = useRef<HTMLDivElement>(null);
 
-  const pendingQueryRef = useRef<string | null>(null);
   const searchingRef = useRef(false);
-  const modelReadyRef = useRef(false);
   const productsRef = useRef(products);
+  const { modelState, search } = useSemanticProductSearch(products, "", {
+    enabled: open,
+  });
 
   // Dragging states
   const [isDragging, setIsDragging] = useState(false);
@@ -91,154 +92,75 @@ export default function AIShoppingAssistant({
     setSearching(value);
   };
 
-  const sendSearchToWorker = useCallback((value: string) => {
-    const cleanQuery = value.trim();
-    const worker = workerRef.current;
+  useEffect(() => {
+    if (!open || searchingRef.current) return;
+    if (modelState.status === "loading") {
+      const percentage = Number.isFinite(modelState.progress)
+        ? ` ${Math.round(modelState.progress ?? 0)}%`
+        : "";
+      setStatus(`Loading AI model${percentage}...`);
+    } else if (modelState.status === "ready") {
+      setStatus("AI assistant ready. What do you need?");
+    } else if (modelState.status === "error") {
+      setStatus(`AI error: ${modelState.message ?? "Search unavailable"}`);
+    }
+  }, [open, modelState]);
 
-    if (!cleanQuery || !worker) return;
-
-    pendingQueryRef.current = null;
-    updateSearching(true);
-    setQuery("");
-    setStatus("Searching your product catalogue...");
-
-    setMessages((prev) => [
-      ...prev,
-      { id: Date.now().toString(), role: "user", content: cleanQuery },
-    ]);
-
-    worker.postMessage({
-      type: "search",
-      query: cleanQuery,
-      products: productsRef.current,
-    });
-  }, []);
+  useEffect(() => {
+    if (!open) return;
+    const focusTimer = window.setTimeout(() => inputRef.current?.focus(), 150);
+    return () => window.clearTimeout(focusTimer);
+  }, [open]);
 
   const runSearch = useCallback(
-    (value: string) => {
+    async (value: string) => {
       const cleanQuery = value.trim();
       if (!cleanQuery) return;
-
-      if (!workerRef.current) {
-        setStatus("Assistant unavailable. Please reopen it.");
-        return;
-      }
 
       if (searchingRef.current) {
         setStatus("Please wait for your current search to finish.");
         return;
       }
 
-      if (!modelReadyRef.current) {
-        pendingQueryRef.current = cleanQuery;
+      updateSearching(true);
+      setQuery("");
+      setStatus("Searching your product catalogue...");
+      setMessages((prev) => [
+        ...prev,
+        { id: Date.now().toString(), role: "user", content: cleanQuery },
+      ]);
+
+      const ranked = (await search(cleanQuery, productsRef.current)).slice(0, 3);
+      if (!searchingRef.current) return;
+      updateSearching(false);
+
+      if (ranked.length > 0) {
         setMessages((prev) => [
           ...prev,
-          { id: Date.now().toString(), role: "user", content: cleanQuery },
+          {
+            id: Date.now().toString(),
+            role: "assistant",
+            content: `Here are the top ${ranked.length} eco-friendly matches I found for you:`,
+            products: ranked,
+          },
         ]);
-        setStatus("Question saved. Loading AI model...");
-        return;
+      } else {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: Date.now().toString(),
+            role: "assistant",
+            content:
+              "Nothing matched that exact phrase — try asking about smart plugs, heating, LED lighting, or pick a prompt below:",
+            isSuggestions: true,
+          },
+        ]);
       }
 
-      sendSearchToWorker(cleanQuery);
+      setStatus("Ready for your next query.");
     },
-    [sendSearchToWorker]
+    [search]
   );
-
-  // Initialize Worker when opened
-  useEffect(() => {
-    if (!open) return;
-
-    modelReadyRef.current = false;
-    searchingRef.current = false;
-    pendingQueryRef.current = null;
-
-    const worker = new Worker(
-      new URL("../app/ai-search/worker.js", import.meta.url),
-      { type: "module" }
-    );
-
-    workerRef.current = worker;
-
-    worker.onmessage = ({ data }) => {
-      if (data.type === "progress") {
-        const progress = data.progress?.progress;
-        const percentage = Number.isFinite(progress) ? ` ${Math.round(progress)}%` : "";
-        setStatus(`Loading AI model${percentage}...`);
-      }
-
-      if (data.type === "ready") {
-        modelReadyRef.current = true;
-        setStatus("AI assistant ready. What do you need?");
-
-        const pendingQuery = pendingQueryRef.current;
-        if (pendingQuery) {
-          sendSearchToWorker(pendingQuery);
-        }
-      }
-
-      if (data.type === "result") {
-        // STRICT GUARD: Only process results if the user actively triggered a search
-        if (!searchingRef.current) return;
-
-        const ranked = data.ranked ?? [];
-        updateSearching(false);
-
-        if (ranked.length > 0) {
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: Date.now().toString(),
-              role: "assistant",
-              content: `Here are the top ${ranked.length} eco-friendly matches I found for you:`,
-              products: ranked,
-            },
-          ]);
-        } else {
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: Date.now().toString(),
-              role: "assistant",
-              content:
-                "Nothing matched that exact phrase — try asking about smart plugs, heating, LED lighting, or pick a prompt below:",
-              isSuggestions: true,
-            },
-          ]);
-        }
-
-        setStatus("Ready for your next query.");
-      }
-
-      if (data.type === "error") {
-        modelReadyRef.current = false;
-        updateSearching(false);
-        setStatus(`AI error: ${data.message}`);
-      }
-    };
-
-    worker.onerror = (error) => {
-      modelReadyRef.current = false;
-      updateSearching(false);
-      setStatus(`Worker error: ${error.message}`);
-    };
-
-    worker.postMessage({ type: "init" });
-
-    const focusTimer = window.setTimeout(() => {
-      inputRef.current?.focus();
-    }, 150);
-
-    return () => {
-      window.clearTimeout(focusTimer);
-      modelReadyRef.current = false;
-      searchingRef.current = false;
-      pendingQueryRef.current = null;
-      worker.terminate();
-      if (workerRef.current === worker) {
-        workerRef.current = null;
-      }
-    };
-  }, [open, sendSearchToWorker]);
 
   // Click outside to minimize chat window (ignoring the navbar trigger button)
   useEffect(() => {

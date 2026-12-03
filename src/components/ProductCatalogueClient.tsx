@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import type { Product } from "@/lib/types";
-import { getProductSearchText, parseProductSearch } from "@/lib/productSearch";
+import { useSemanticProductSearch } from "@/lib/useSemanticProductSearch";
 import AddToCartButton from "@/components/AddToCartButton";
 
 type Props = {
@@ -73,6 +73,11 @@ export default function ProductCatalogueClient({
   const [savedIds, setSavedIds] = useState<Record<string, boolean>>({});
   const [compareIds, setCompareIds] = useState<string[]>([]);
   const [showCompareDrawer, setShowCompareDrawer] = useState<boolean>(false);
+  const { results: searchResults } = useSemanticProductSearch(
+    products,
+    searchQuery,
+    { enabled: Boolean(searchQuery.trim()), debounceMs: 120 }
+  );
 
   useEffect(() => {
     const categoryFromUrl = getCategoryFromParam(
@@ -136,9 +141,9 @@ export default function ProductCatalogueClient({
   };
 
   const filteredProducts = useMemo(() => {
-    const { terms, maxPrice: queryMaxPrice } = parseProductSearch(searchQuery);
+    const searchPool = searchQuery.trim() ? searchResults : products;
 
-    const list = products.filter((p) => {
+    const list = searchPool.filter((p) => {
       const cat = p.category?.name?.trim() || "Uncategorised";
       const price = Number(p.price) || 0;
       const pack = Number(p.pack_of) || 1;
@@ -161,9 +166,6 @@ export default function ProductCatalogueClient({
       if (maxPriceCap !== "ALL" && price > maxPriceCap) {
         return false;
       }
-      if (queryMaxPrice !== null && price > queryMaxPrice) {
-        return false;
-      }
       if (packFilter === "single" && pack > 1) {
         return false;
       }
@@ -178,10 +180,6 @@ export default function ProductCatalogueClient({
         (!p.energy_saving || p.energy_saving.trim().toLowerCase() === "not found")
       ) {
         return false;
-      }
-      if (terms.length > 0) {
-        const searchableText = getProductSearchText(p);
-        if (!terms.every((term) => searchableText.includes(term))) return false;
       }
       return true;
     });
@@ -208,6 +206,7 @@ export default function ProductCatalogueClient({
     return list;
   }, [
     products,
+    searchResults,
     ratingsByProduct,
     searchQuery,
     selectedCategory,
