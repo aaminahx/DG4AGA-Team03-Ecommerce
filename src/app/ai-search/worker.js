@@ -1,5 +1,6 @@
 
 import { pipeline } from "@huggingface/transformers";
+import { parseProductSearch } from "../../lib/productSearch";
 
 let extractorPromise;
 
@@ -18,41 +19,6 @@ function getExtractor() {
   }
 
   return extractorPromise;
-}
-
-// Detect an explicit maximum-price request.
-function getMaxPrice(query) {
-  const safeQuery = String(query ?? "");
-
-  const patterns = [
-    /(?:under|below|less than|cheaper than|maximum|max)\s*£?\s*(\d+(?:\.\d+)?)/i,
-    /£\s*(\d+(?:\.\d+)?)\s*(?:or less|and under|maximum|max)/i,
-    /up to\s*£?\s*(\d+(?:\.\d+)?)/i,
-  ];
-
-  for (const pattern of patterns) {
-    const match = safeQuery.match(pattern);
-
-    if (match) {
-      return Number(match[1]);
-    }
-  }
-
-  return null;
-}
-
-// Remove budget wording before semantic matching.
-function cleanSearchQuery(query) {
-  return String(query ?? "")
-    .replace(
-      /(?:under|below|less than|cheaper than|maximum|max|up to)\s*£?\s*\d+(?:\.\d+)?/gi,
-      ""
-    )
-    .replace(
-      /£\s*\d+(?:\.\d+)?\s*(?:or less|and under|maximum|max)/gi,
-      ""
-    )
-    .trim();
 }
 
 function dot(a, b) {
@@ -82,6 +48,7 @@ async function initialiseModel() {
 initialiseModel();
 
 self.onmessage = async (event) => {
+  const requestId = event.data?.requestId;
   const query = String(event.data?.query ?? "");
 
   const products = Array.isArray(event.data?.products)
@@ -92,6 +59,7 @@ self.onmessage = async (event) => {
     if (!query.trim()) {
       self.postMessage({
         type: "result",
+        requestId,
         ranked: [],
         message: "Please enter a search query.",
       });
@@ -102,6 +70,7 @@ self.onmessage = async (event) => {
     if (products.length === 0) {
       self.postMessage({
         type: "result",
+        requestId,
         ranked: [],
         message: "No products are currently available.",
       });
@@ -109,7 +78,7 @@ self.onmessage = async (event) => {
       return;
     }
 
-    const maxPrice = getMaxPrice(query);
+    const { maxPrice, semanticQuery } = parseProductSearch(query);
 
     // Filter products before AI ranking.
     const eligibleProducts =
@@ -124,6 +93,7 @@ self.onmessage = async (event) => {
     if (eligibleProducts.length === 0) {
       self.postMessage({
         type: "result",
+        requestId,
         ranked: [],
         maxPrice,
         message: `No products found within £${maxPrice}.`,
@@ -134,11 +104,10 @@ self.onmessage = async (event) => {
 
     const extractor = await getExtractor();
 
-    const semanticQuery =
-      cleanSearchQuery(query) || query;
+    const cleanSemanticQuery = semanticQuery || query;
 
     const texts = [
-      semanticQuery,
+      cleanSemanticQuery,
       ...eligibleProducts.map(
         (product) =>
           `${product.name ?? ""}. ${product.description ?? ""}`
@@ -157,17 +126,18 @@ self.onmessage = async (event) => {
         ...product,
         score: dot(vectors[0], vectors[index + 1]),
       }))
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 3);
+      .sort((a, b) => b.score - a.score);
 
     self.postMessage({
       type: "result",
+      requestId,
       ranked,
       maxPrice,
     });
   } catch (error) {
     self.postMessage({
       type: "error",
+      requestId,
       message: error?.message || String(error),
     });
   }

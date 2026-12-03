@@ -10,7 +10,7 @@ import BasketLink from "@/components/BasketLink";
 import AIShoppingAssistant from "@/components/AIShoppingAssistant";
 import { createClient } from "@/lib/supabase/client";
 import type { Product } from "@/lib/types";
-import { getProductSearchText, parseProductSearch } from "@/lib/productSearch";
+import { useSemanticProductSearch } from "@/lib/useSemanticProductSearch";
 
 
 const searchPrompts = [
@@ -73,33 +73,11 @@ export default function EcoHeader({ products }: Props) {
     return () => window.clearTimeout(timer);
   }, [searchQuery]);
 
-  const searchResults = useMemo(() => {
-    const { terms, maxPrice } = parseProductSearch(debouncedQuery);
-    if (!debouncedQuery.trim()) return [];
-
-    return products
-      .map((product) => {
-        const searchableText = getProductSearchText(product);
-        const score = terms.reduce(
-          (total, term) => total + Number(searchableText.includes(term)),
-          0
-        );
-
-        return { product, score };
-      })
-      .filter(({ product, score }) => {
-        const withinBudget =
-          maxPrice === null || Number(product.price) <= maxPrice;
-        return withinBudget && score === terms.length;
-      })
-      .sort(
-        (a, b) =>
-          b.score - a.score ||
-          Number(a.product.price) - Number(b.product.price)
-      )
-      .slice(0, 5)
-      .map(({ product }) => product);
-  }, [products, debouncedQuery]);
+  const { results: searchResults } = useSemanticProductSearch(
+    products,
+    debouncedQuery,
+    { enabled: Boolean(debouncedQuery.trim()), limit: 5 }
+  );
 
   const isShopPage =
     pathname === "/products" ||
