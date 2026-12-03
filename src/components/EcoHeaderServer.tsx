@@ -12,8 +12,29 @@ export default async function EcoHeaderServer() {
     const { data, error } = await supabase
       .from("products")
       .select(
-        "id,name,description,price,stock_quantity,image_url,category:categories(name)"
-      )
+  `
+    id,
+    name,
+    description,
+    price,
+    stock_quantity,
+    image_url,
+    brand,
+    model_code,
+    product_type,
+    colour,
+    size_capacity,
+    pack_of,
+    specifications,
+    energy_saving,
+    drawbacks,
+    warranty,
+    price_note,
+    where_listed,
+    source_link,
+    category:categories(name)
+  `
+)
       .eq("is_active", true)
       .order("name");
 
@@ -26,3 +47,4 @@ export default async function EcoHeaderServer() {
 
   return <EcoHeader products={products} />;
 }
+
