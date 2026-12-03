@@ -2,6 +2,7 @@
 "use client";
 
 import { FormEvent } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import {
   Mail,
@@ -16,26 +17,43 @@ const CONTACT_PHONE = "123-456-7890";
 const CONTACT_ADDRESS = "123 EcoHome Street, Green City, Earth";
 
 export default function ContactPage() {
-  function handleSubmit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
+ const [isSending, setIsSending] = useState(false);
+const [formMessage, setFormMessage] = useState("");
 
-    const formData = new FormData(e.currentTarget);
+async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+  e.preventDefault();
+  setIsSending(true);
+  setFormMessage("");
 
-    const name = formData.get("name");
-    const email = formData.get("email");
-    const message = formData.get("message");
+  const form = e.currentTarget;
+  const formData = new FormData(form);
 
-    const subject = encodeURIComponent(
-      `EcoHome enquiry from ${name}`
-    );
+  try {
+    const response = await fetch("/api/contact", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: formData.get("name"),
+        email: formData.get("email"),
+        message: formData.get("message"),
+      }),
+    });
 
-    const body = encodeURIComponent(
-      `Name: ${name}\nEmail: ${email}\n\nMessage:\n${message}`
-    );
+    const result = await response.json();
 
-    window.location.href =
-      `mailto:${CONTACT_EMAIL}?subject=${subject}&body=${body}`;
+    if (!response.ok) {
+      setFormMessage(result.error ?? "Couldn't send your message.");
+      return;
+    }
+
+    form.reset();
+    setFormMessage("Thanks! Your enquiry has been sent.");
+  } catch {
+    setFormMessage("Couldn't send your message. Please try again.");
+  } finally {
+    setIsSending(false);
   }
+}
 
   return (
     <section className="section contact-page">
@@ -200,11 +218,17 @@ export default function ContactPage() {
             <button
               type="submit"
               className="contact-submit"
+              disabled={isSending}
             >
-              Send message
+              {isSending ? "Sending..." : "Send message"}
               <ArrowRight size={20} />
             </button>
-
+            {formMessage && (
+              
+            <p role="status" aria-live="polite">
+              {formMessage}
+            </p>
+          )}
             <p className="contact-form-note">
               By sending a message, you acknowledge
               that your information will be handled

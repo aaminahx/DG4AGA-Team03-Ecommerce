@@ -1,3 +1,4 @@
+
 "use client";
 
 import Link from "next/link";
@@ -8,12 +9,10 @@ const TABS = [
   { href: "/admin/products", label: "Products" },
   { href: "/admin/orders", label: "Orders" },
   { href: "/admin/customers", label: "Customers" },
+  { href: "/admin/returns", label: "Returns" },
 ];
 
-const UPCOMING = [
-  "Returns",
-  "Enquiries",
-];
+const UPCOMING = ["Enquiries"];
 
 export default function AdminTabs() {
   const pathname = usePathname();
@@ -32,9 +31,7 @@ export default function AdminTabs() {
             key={tab.href}
             href={tab.href}
             className={
-              active
-                ? "adm-tab adm-tab-on"
-                : "adm-tab"
+              active ? "adm-tab adm-tab-on" : "adm-tab"
             }
             aria-current={active ? "page" : undefined}
           >

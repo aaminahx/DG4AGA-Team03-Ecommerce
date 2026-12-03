@@ -1,4 +1,3 @@
-
 "use client";
 
 import {
@@ -8,6 +7,9 @@ import {
   useState,
   ReactNode,
 } from "react";
+
+import Link from "next/link";
+import { CheckCircle2, X } from "lucide-react";
 
 type CartItem = {
   id: string;
@@ -32,6 +34,11 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<CartItem[]>([]);
   const [loaded, setLoaded] = useState(false);
 
+  const [notification, setNotification] = useState<{
+    name: string;
+    timestamp: number;
+  } | null>(null);
+
   // Load the saved basket when the website opens
   useEffect(() => {
     try {
@@ -54,6 +61,17 @@ export function CartProvider({ children }: { children: ReactNode }) {
     }
   }, [items, loaded]);
 
+  // Automatically dismiss basket notifications
+  useEffect(() => {
+    if (!notification) return;
+
+    const timer = window.setTimeout(() => {
+      setNotification(null);
+    }, 5000);
+
+    return () => window.clearTimeout(timer);
+  }, [notification]);
+
   // Add a product to the basket
   const addToCart = (product: Omit<CartItem, "quantity">) => {
     setItems((currentItems) => {
@@ -70,6 +88,12 @@ export function CartProvider({ children }: { children: ReactNode }) {
       }
 
       return [...currentItems, { ...product, quantity: 1 }];
+    });
+
+    // Display basket confirmation
+    setNotification({
+      name: product.name,
+      timestamp: Date.now(),
     });
   };
 
@@ -94,6 +118,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
   // Empty the basket
   const clearCart = () => {
     setItems([]);
+    setNotification(null);
   };
 
   return (
@@ -107,6 +132,50 @@ export function CartProvider({ children }: { children: ReactNode }) {
       }}
     >
       {children}
+
+      {/* Basket confirmation notification */}
+      <div className="eco-basket-notification-region">
+        <div role="status" aria-live="polite" aria-atomic="true">
+          {notification && (
+            <div className="eco-basket-toast">
+              <div className="eco-basket-toast-heading">
+                <CheckCircle2 size={24} aria-hidden="true" />
+
+                <strong>Added to your basket!</strong>
+
+                <button
+                  type="button"
+                  className="eco-basket-toast-close"
+                  aria-label="Dismiss basket notification"
+                  onClick={() => setNotification(null)}
+                >
+                  <X size={20} />
+                </button>
+              </div>
+
+              <p>{notification.name}</p>
+
+              <div className="eco-basket-toast-actions">
+                <Link
+                  href="/cart"
+                  className="eco-basket-toast-view"
+                  onClick={() => setNotification(null)}
+                >
+                  View basket
+                </Link>
+
+                <button
+                  type="button"
+                  className="eco-basket-toast-continue"
+                  onClick={() => setNotification(null)}
+                >
+                  Continue shopping
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
     </CartContext.Provider>
   );
 }
@@ -120,4 +189,3 @@ export function useCart() {
 
   return context;
 }
-

@@ -4,6 +4,33 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import SignOutButton from "@/components/SignOutButton";
 
+type CustomerReturn = {
+  id: string;
+  quantity: number;
+  reason: string;
+  status:
+    | "pending"
+    | "under_review"
+    | "approved"
+    | "rejected"
+    | "received"
+    | "refunded";
+  refund_amount: number;
+  created_at: string;
+  order_item: {
+    product_name: string;
+  };
+};
+
+const returnStatusLabels: Record<CustomerReturn["status"], string> = {
+  pending: "Pending",
+  under_review: "Under review",
+  approved: "Approved",
+  rejected: "Rejected",
+  received: "Item received",
+  refunded: "Refunded",
+};
+
 export default async function AccountPage() {
   const supabase = await createClient();
 
@@ -46,6 +73,28 @@ if (profile.is_suspended !== false) {
     )
     .eq("user_id", user.id)
     .order("created_at", { ascending: false });
+      // Load return requests visible to the signed-in customer.
+ 
+      const { data: returnRows, error: returnsError } = await supabase
+  .from("returns")
+  .select(`
+    id,
+    quantity,
+    reason,
+    status,
+    refund_amount,
+    created_at,
+    order_item:order_items!inner (
+      product_name,
+      order:orders!inner (
+        user_id
+      )
+    )
+  `)
+  .eq("order_item.order.user_id", user.id)
+  .order("created_at", { ascending: false });
+  const customerReturns =
+    (returnRows ?? []) as unknown as CustomerReturn[];
 
   const email = user.email ?? "No email available";
 
@@ -145,10 +194,8 @@ if (profile.is_suspended !== false) {
                     Status: {order.status}
                   </p>
 
-                  <Link
-                    href={`/checkout/confirmation?orderId=${encodeURIComponent(
-                      order.id
-                    )}`}
+                 <Link
+                    href={`/account/orders/${order.id}`}
                     className="account-link"
                   >
                     View Order →
@@ -160,6 +207,80 @@ if (profile.is_suspended !== false) {
 
           <Link href="/products" className="account-link">
             Continue Shopping →
+          </Link>
+        </section>
+
+                  {/* RETURNS & REFUNDS */}
+        <section className="account-card">
+          <div className="account-card-icon">↩</div>
+
+          <h2>My Returns &amp; Refunds</h2>
+
+          <p>
+            Track your return requests and see the latest status
+            of your refunds.
+          </p>
+
+          {returnsError ? (
+            <p role="alert">
+              We couldn't load your returns. Please try again later.
+            </p>
+          ) : customerReturns.length === 0 ? (
+            <p className="account-placeholder">
+              You haven't requested any returns yet.
+            </p>
+          ) : (
+            <div className="account-info">
+              {customerReturns.map((returnRequest) => (
+                <div
+                  key={returnRequest.id}
+                  style={{
+                    borderBottom: "1px solid #ddd",
+                    padding: "12px 0",
+                  }}
+                >
+                  <p>
+                    <strong>
+                      {returnRequest.order_item.product_name}
+                    </strong>
+                  </p>
+
+                  <p>
+                    Return #{returnRequest.id.slice(0, 8).toUpperCase()}
+                  </p>
+
+                  <p>
+                    Requested{" "}
+                    {new Date(returnRequest.created_at).toLocaleDateString(
+                      "en-GB"
+                    )}
+                  </p>
+
+                  <p>
+                    Quantity: {returnRequest.quantity}
+                  </p>
+
+                  <p>
+                    Status:{" "}
+                    <strong>
+                      {returnStatusLabels[returnRequest.status] ??
+                        returnRequest.status}
+                    </strong>
+                  </p>
+
+                  {returnRequest.status === "refunded" && (
+                    <p>
+                      Refund amount: £
+                      {Number(returnRequest.refund_amount).toFixed(2)}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          <Link href="/returns" className="account-link">
+            View Returns &amp; Request a Return →
           </Link>
         </section>
 
