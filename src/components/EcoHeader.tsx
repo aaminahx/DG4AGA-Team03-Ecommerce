@@ -10,6 +10,7 @@ import BasketLink from "@/components/BasketLink";
 import AIShoppingAssistant from "@/components/AIShoppingAssistant";
 import { createClient } from "@/lib/supabase/client";
 import type { Product } from "@/lib/types";
+import { getProductSearchText, parseProductSearch } from "@/lib/productSearch";
 
 
 const searchPrompts = [
@@ -73,40 +74,12 @@ export default function EcoHeader({ products }: Props) {
   }, [searchQuery]);
 
   const searchResults = useMemo(() => {
-    const query = debouncedQuery.trim().toLowerCase();
-    if (!query) return [];
-
-    const budgetMatch = query.match(
-      /(?:under|below|less than|cheaper than|up to|max(?:imum)?)\s*£?\s*(\d+(?:\.\d+)?)/i
-    );
-    const maxPrice = budgetMatch ? Number(budgetMatch[1]) : null;
-    const searchableQuery = query
-      .replace(
-        /(?:under|below|less than|cheaper than|up to|max(?:imum)?)\s*£?\s*\d+(?:\.\d+)?/gi,
-        ""
-      )
-      .replace(/£\s*\d+(?:\.\d+)?/g, "");
-    const ignoredTerms = new Set([
-      "a", "an", "and", "anything", "eco", "find", "for", "i", "me",
-      "my", "of", "product", "products", "search", "the", "to", "with",
-    ]);
-    const terms = (searchableQuery.match(/[\p{L}\p{N}]+/gu) ?? [])
-      .filter((term) => !ignoredTerms.has(term));
+    const { terms, maxPrice } = parseProductSearch(debouncedQuery);
+    if (!debouncedQuery.trim()) return [];
 
     return products
       .map((product) => {
-        const searchableText = [
-          product.name,
-          product.description,
-          product.category?.name,
-          product.brand,
-          product.product_type,
-          product.specifications,
-          product.energy_saving,
-        ]
-          .filter(Boolean)
-          .join(" ")
-          .toLowerCase();
+        const searchableText = getProductSearchText(product);
         const score = terms.reduce(
           (total, term) => total + Number(searchableText.includes(term)),
           0
@@ -117,7 +90,7 @@ export default function EcoHeader({ products }: Props) {
       .filter(({ product, score }) => {
         const withinBudget =
           maxPrice === null || Number(product.price) <= maxPrice;
-        return withinBudget && (terms.length === 0 || score > 0);
+        return withinBudget && score === terms.length;
       })
       .sort(
         (a, b) =>
@@ -174,6 +147,7 @@ export default function EcoHeader({ products }: Props) {
     if (!query) return;
 
     setSearchFocused(false);
+    event.currentTarget.querySelector("input")?.blur();
     router.push(`/products?q=${encodeURIComponent(query)}`);
   };
 
