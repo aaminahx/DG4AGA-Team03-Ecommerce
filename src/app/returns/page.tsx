@@ -1,340 +1,234 @@
+import { createClient } from "@/lib/supabase/server";
+import ReturnsClient from "./ReturnsClient";
 
-"use client";
+export const dynamic = "force-dynamic";
 
-import { useState } from "react";
-
-type ReturnRequest = {
+type ReturnRow = {
   id: string;
-  order: string;
-  product: string;
+  quantity: number;
   reason: string;
-  status: "Pending" | "Under review" | "Approved" | "Rejected";
-  date: string;
+  status: string;
+  refund_amount: number | null;
+  rejection_reason: string | null;
+  created_at: string;
+  refunded_at: string | null;
+  order_item: {
+    product_name: string;
+    order_id: string;
+  };
 };
 
-const demoOrders = [
-  {
-    id: "EH-1024",
-    date: "18 November 2026",
-    products: [
-      "Bamboo Storage Basket",
-      "Organic Cotton Cushion",
-    ],
-  },
-  {
-    id: "EH-1018",
-    date: "12 November 2026",
-    products: ["Recycled Glass Vase"],
-  },
-];
+export default async function ReturnsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{
+    orderId?: string;
+  }>;
+}) {
+  const params = await searchParams;
+  const supabase = await createClient();
 
-export default function ReturnsPage() {
-  const [orderId, setOrderId] = useState("");
-  const [product, setProduct] = useState("");
-  const [reason, setReason] = useState("");
-  const [description, setDescription] = useState("");
-  const [success, setSuccess] = useState(false);
-
-  const [requests, setRequests] = useState<ReturnRequest[]>([
-    {
-      id: "RET-001",
-      order: "EH-1018",
-      product: "Recycled Glass Vase",
-      reason: "Item arrived damaged",
-      status: "Under review",
-      date: "20 November 2026",
-    },
-  ]);
-
-  const selectedOrder = demoOrders.find(
-    (order) => order.id === orderId
-  );
-
-  function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-
-    if (!orderId || !product || !reason) return;
-
-    const newRequest: ReturnRequest = {
-      id: `RET-${String(requests.length + 1).padStart(3, "0")}`,
-      order: orderId,
-      product,
-      reason,
-      status: "Pending",
-      date: new Date().toLocaleDateString("en-GB"),
-    };
-
-    setRequests((previous) => [newRequest, ...previous]);
-    setSuccess(true);
-    setOrderId("");
-    setProduct("");
-    setReason("");
-    setDescription("");
+  if (!supabase) {
+    throw new Error(
+      "The returns service is currently unavailable."
+    );
   }
 
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  // Visitors must log in to view their return history
+  // or submit a return request.
+  if (authError || !user) {
+    return (
+      <ReturnsClient
+        signedIn={false}
+        orders={[]}
+        requests={[]}
+        initialOrderId=""
+      />
+    );
+  }
+
+  const { data: profile, error: profileError } =
+    await supabase
+      .from("profiles")
+      .select("role, is_suspended")
+      .eq("id", user.id)
+      .single();
+
+  // This check controls submitting new returns.
+  // It should not prevent loading existing return history.
+  const accountError =
+    profileError ||
+    !profile ||
+    profile.role !== "customer" ||
+    profile.is_suspended !== false
+      ? "Your account is not currently eligible to submit return requests."
+      : undefined;
+
+  // Load existing returns directly from the returns table,
+  // matching the query used by the working Account page.
+  const {
+    data: returnRows,
+    error: returnsError,
+  } = await supabase
+    .from("returns")
+    .select(`
+      id,
+      quantity,
+      reason,
+      status,
+      refund_amount,
+      rejection_reason,
+      created_at,
+      refunded_at,
+      order_item:order_items!inner (
+        product_name,
+        order_id
+      )
+    `)
+    .order("created_at", {
+      ascending: false,
+    });
+
+  if (returnsError) {
+    console.error(
+      "Unable to retrieve customer return history:",
+      returnsError.code
+    );
+
+    throw new Error(
+      "Unable to load your returns. Please try again later."
+    );
+  }
+
+  const rows = (returnRows ?? []) as unknown as ReturnRow[];
+
+  const requests = rows.map((request) => ({
+    id: request.id,
+    orderId: request.order_item.order_id,
+    product: request.order_item.product_name,
+    quantity: Number(request.quantity),
+    reason: request.reason,
+    status: request.status,
+    refundAmount: Number(request.refund_amount ?? 0),
+    rejectionReason: request.rejection_reason,
+    date: request.created_at,
+    refundedAt: request.refunded_at,
+  }));
+
+  // Only eligible customer accounts can load orders
+  // for submitting new return requests.
+  let eligibleOrders: {
+    id: string;
+    date: string;
+    products: {
+      id: string;
+      name: string;
+      unitPrice: number;
+      purchasedQuantity: number;
+      availableQuantity: number;
+    }[];
+  }[] = [];
+
+  if (!accountError) {
+    const { data: orders, error: ordersError } =
+      await supabase
+        .from("orders")
+        .select(`
+          id,
+          created_at,
+          status,
+          order_items (
+            id,
+            product_name,
+            quantity,
+            unit_price,
+            returns (
+              id,
+              quantity,
+              status
+            )
+          )
+        `)
+        .eq("user_id", user.id)
+        .eq("status", "delivered")
+        .order("created_at", {
+          ascending: false,
+        });
+
+    if (ordersError) {
+      console.error(
+        "Unable to retrieve customer orders:",
+        ordersError.code
+      );
+
+      throw new Error(
+        "Unable to load your eligible orders. Please try again later."
+      );
+    }
+
+    const customerOrders = orders ?? [];
+
+    // Calculate how many units remain eligible for return.
+    eligibleOrders = customerOrders
+      .map((order) => ({
+        id: order.id,
+        date: order.created_at,
+
+        products: order.order_items
+          .map((item) => {
+            const alreadyRequested =
+              (item.returns ?? [])
+                .filter(
+                  (request) =>
+                    request.status !== "rejected"
+                )
+                .reduce(
+                  (total, request) =>
+                    total + Number(request.quantity),
+                  0
+                );
+
+            return {
+              id: item.id,
+              name: item.product_name,
+              unitPrice: Number(item.unit_price),
+              purchasedQuantity: Number(item.quantity),
+              availableQuantity: Math.max(
+                0,
+                Number(item.quantity) -
+                  alreadyRequested
+              ),
+            };
+          })
+          .filter(
+            (item) => item.availableQuantity > 0
+          ),
+      }))
+      .filter(
+        (order) => order.products.length > 0
+      );
+  }
+
+  // Preselect an eligible order when arriving
+  // from the customer's order details page.
+  const initialOrderId = eligibleOrders.some(
+    (order) => order.id === params.orderId
+  )
+    ? params.orderId ?? ""
+    : "";
+
   return (
-    <div className="returns-page">
-
-      {/* Hero */}
-      <section className="returns-hero">
-        <div className="returns-hero-inner">
-          <div>
-            <span className="returns-eyebrow">
-              ECOHOME CUSTOMER SERVICE
-            </span>
-
-            <h1>
-              Returns & Refunds<span>.</span>
-            </h1>
-
-            <div className="returns-title-underline" />
-
-            <p>
-              We want you to love your purchase. If something
-              isn't quite right, we're here to help make
-              your return simple and hassle-free.
-            </p>
-          </div>
-
-          <div className="returns-hero-icon" aria-hidden="true">
-            ↩
-          </div>
-        </div>
-      </section>
-
-      <div className="returns-container">
-
-        {/* Information cards */}
-        <section className="returns-benefits">
-          <article className="returns-benefit-card">
-            <span className="returns-icon">↩</span>
-            <h2>Easy returns</h2>
-            <p>
-              Submit your return request in just a few
-              simple steps.
-            </p>
-          </article>
-
-          <article className="returns-benefit-card">
-            <span className="returns-icon">✓</span>
-            <h2>Request tracking</h2>
-            <p>
-              Stay updated as our team reviews your request.
-            </p>
-          </article>
-
-          <article className="returns-benefit-card">
-            <span className="returns-icon">£</span>
-            <h2>Refund updates</h2>
-            <p>
-              Keep track of your refund progress in one place.
-            </p>
-          </article>
-        </section>
-
-        {/* Return form */}
-        <section className="returns-form-section">
-
-          <div className="returns-section-heading">
-            <span className="returns-eyebrow">
-              CUSTOMER RETURNS CENTRE
-            </span>
-
-            <h2>Start a return</h2>
-
-            <p>
-              Select an order and tell us which item you'd
-              like to return.
-            </p>
-          </div>
-
-          {success && (
-            <div className="returns-success" role="status">
-              <strong>✓ Return request submitted!</strong>
-              <p>
-                Your demonstration request has been added
-                to your return history.
-              </p>
-            </div>
-          )}
-
-          <form
-            className="returns-form"
-            onSubmit={handleSubmit}
-          >
-            <div className="returns-field">
-              <label htmlFor="return-order">
-                Select your order
-              </label>
-
-              <select
-                id="return-order"
-                value={orderId}
-                onChange={(e) => {
-                  setOrderId(e.target.value);
-                  setProduct("");
-                }}
-                required
-              >
-                <option value="">Choose an order</option>
-
-                {demoOrders.map((order) => (
-                  <option key={order.id} value={order.id}>
-                    {order.id} — {order.date}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="returns-field">
-              <label htmlFor="return-product">
-                Product to return
-              </label>
-
-              <select
-                id="return-product"
-                value={product}
-                onChange={(e) => setProduct(e.target.value)}
-                disabled={!selectedOrder}
-                required
-              >
-                <option value="">Choose a product</option>
-
-                {selectedOrder?.products.map((item) => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="returns-field">
-              <label htmlFor="return-reason">
-                Reason for return
-              </label>
-
-              <select
-                id="return-reason"
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-                required
-              >
-                <option value="">Select a reason</option>
-                <option>Item arrived damaged</option>
-                <option>Wrong item received</option>
-                <option>Item is faulty</option>
-                <option>Not as described</option>
-                <option>No longer needed</option>
-                <option>Other</option>
-              </select>
-            </div>
-
-            <div className="returns-field">
-              <label htmlFor="return-description">
-                Additional information
-                <span className="optional-label">
-                  Optional
-                </span>
-              </label>
-
-              <textarea
-                id="return-description"
-                rows={5}
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="Please tell us a little more about your return..."
-              />
-            </div>
-
-            <div className="returns-form-bottom">
-              <p>
-                By submitting, you are requesting a return.
-                This does not automatically approve a refund.
-              </p>
-
-              <button type="submit" className="returns-submit">
-                Submit return request <span>→</span>
-              </button>
-            </div>
-          </form>
-        </section>
-
-        {/* Return history */}
-        <section className="returns-history">
-          <div className="returns-section-heading">
-            <span className="returns-eyebrow">
-              YOUR ACCOUNT
-            </span>
-
-            <h2>Your return requests</h2>
-
-            <p>
-              View the status of your previous return requests.
-            </p>
-          </div>
-
-          {requests.length === 0 ? (
-            <div className="returns-empty">
-              <span>↩</span>
-              <h3>No return requests yet</h3>
-              <p>
-                Your submitted return requests will appear here.
-              </p>
-            </div>
-          ) : (
-            <div className="returns-request-list">
-              {requests.map((request) => (
-                <article
-                  className="returns-request-card"
-                  key={request.id}
-                >
-                  <div className="returns-request-info">
-                    <span className="returns-request-id">
-                      {request.id} · {request.date}
-                    </span>
-
-                    <h3>{request.product}</h3>
-
-                    <p>
-                      Order {request.order} · {request.reason}
-                    </p>
-                  </div>
-
-                  <span
-                    className={`returns-status returns-status-${request.status
-                      .toLowerCase()
-                      .replaceAll(" ", "-")}`}
-                  >
-                    {request.status}
-                  </span>
-                </article>
-              ))}
-            </div>
-          )}
-        </section>
-
-        {/* Help panel */}
-        <section className="returns-help">
-          <div>
-            <span className="returns-eyebrow">
-              WE'RE HERE TO HELP
-            </span>
-
-            <h2>Need a little help?</h2>
-
-            <p>
-              Have a question about your order, return or refund?
-              Our customer care team is happy to help.
-            </p>
-          </div>
-
-          <a href="/contact" className="returns-help-button">
-            Contact us →
-          </a>
-        </section>
-
-      </div>
-    </div>
+    <ReturnsClient
+      signedIn={true}
+      orders={eligibleOrders}
+      requests={requests}
+      initialOrderId={initialOrderId}
+      accountError={accountError}
+    />
   );
 }
-
