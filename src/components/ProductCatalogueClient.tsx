@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import type { Product } from "@/lib/types";
+import { getProductSearchText, parseProductSearch } from "@/lib/productSearch";
 import AddToCartButton from "@/components/AddToCartButton";
 
 type Props = {
@@ -135,7 +136,7 @@ export default function ProductCatalogueClient({
   };
 
   const filteredProducts = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const { terms, maxPrice: queryMaxPrice } = parseProductSearch(searchQuery);
 
     const list = products.filter((p) => {
       const cat = p.category?.name?.trim() || "Uncategorised";
@@ -160,6 +161,9 @@ export default function ProductCatalogueClient({
       if (maxPriceCap !== "ALL" && price > maxPriceCap) {
         return false;
       }
+      if (queryMaxPrice !== null && price > queryMaxPrice) {
+        return false;
+      }
       if (packFilter === "single" && pack > 1) {
         return false;
       }
@@ -175,21 +179,9 @@ export default function ProductCatalogueClient({
       ) {
         return false;
       }
-      if (q) {
-        const haystack = [
-          p.name,
-          p.brand,
-          p.product_type,
-          p.colour,
-          cat,
-          p.specifications,
-          p.energy_saving,
-          p.description,
-        ]
-          .filter(Boolean)
-          .join(" ")
-          .toLowerCase();
-        if (!haystack.includes(q)) return false;
+      if (terms.length > 0) {
+        const searchableText = getProductSearchText(p);
+        if (!terms.every((term) => searchableText.includes(term))) return false;
       }
       return true;
     });
