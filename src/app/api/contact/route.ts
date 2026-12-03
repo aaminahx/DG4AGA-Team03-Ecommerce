@@ -1,12 +1,15 @@
+
 import { NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
+
+export const runtime = "nodejs";
 
 export async function POST(request: Request) {
   try {
     const body = await request.json();
 
     const name = String(body.name ?? "").trim();
-    const email = String(body.email ?? "").trim();
+    const email = String(body.email ?? "").trim().toLowerCase();
     const message = String(body.message ?? "").trim();
 
     if (!name || !email || !message) {
@@ -16,22 +19,19 @@ export async function POST(request: Request) {
       );
     }
 
-    const supabase = await createClient();
+    const admin = createAdminClient();
 
-    if (!supabase) {
-      return NextResponse.json(
-        { error: "The enquiry service is unavailable." },
-        { status: 503 }
-      );
-    }
-
-    const { error } = await supabase
+    const { error } = await admin
       .from("customer_enquiries")
-      .insert({ name, email, message });
+      .insert({
+        name,
+        email,
+        message,
+        status: "new",
+      });
 
     if (error) {
-      console.error("Enquiry submission failed:", error.message);
-
+      console.error("Enquiry submission failed:", error);
       return NextResponse.json(
         { error: "We couldn't send your message. Please try again." },
         { status: 500 }
@@ -41,10 +41,9 @@ export async function POST(request: Request) {
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error("Contact API error:", error);
-
     return NextResponse.json(
-      { error: "We couldn't send your message. Please try again." },
-      { status: 500 }
+      { error: "The enquiry service is currently unavailable." },
+      { status: 503 }
     );
   }
 }
