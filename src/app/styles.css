@@ -8465,3 +8465,33 @@ footer { padding: 30px 6vw; color: var(--muted); border-top: 1px solid var(--lin
   background: #f4c430;
   color: #0b1c36;
 }
+
+/* Admin dashboard shortcut in the main header */
+
+.eco-admin-dashboard-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 9px 14px;
+  border: 1px solid #e8bd39;
+  border-radius: 22px;
+  background: #102440;
+  color: #ffffff;
+  text-decoration: none;
+  font-size: 0.78rem;
+  font-weight: 800;
+  white-space: nowrap;
+  transition: background 0.2s ease, color 0.2s ease;
+}
+
+.eco-admin-dashboard-link:hover {
+  background: #f5c542;
+  color: #102440;
+}
+
+@media (max-width: 700px) {
+  .eco-admin-dashboard-link {
+    padding: 7px 9px;
+    font-size: 0.68rem;
+  }
+}

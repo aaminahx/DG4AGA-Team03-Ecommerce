@@ -42,6 +42,7 @@ export default function EcoHeader({ products }: Props) {
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantMinimized, setAssistantMinimized] = useState(false);
   const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [searchFocused, setSearchFocused] = useState(false);
@@ -133,36 +134,55 @@ export default function EcoHeader({ products }: Props) {
     pathname.startsWith("/products/");
 
   useEffect(() => {
-    const supabase = createClient();
-    let active = true;
+  const supabase = createClient();
+  let active = true;
 
-    async function checkSession() {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+  async function checkSession() {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
 
-      if (active) {
-        setIsLoggedIn(!!user);
-      }
+    if (!active) return;
+
+    setIsLoggedIn(!!user);
+
+    if (!user) {
+      setIsAdmin(false);
+      return;
     }
 
-    void checkSession();
+    const { data: profile, error } = await supabase
+      .from("profiles")
+      .select("role")
+      .eq("id", user.id)
+      .maybeSingle();
 
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange(
-      (_event, session) => {
-        if (active) {
-          setIsLoggedIn(!!session?.user);
-        }
+    if (active) {
+      setIsAdmin(!error && profile?.role === "admin");
+    }
+  }
+
+  void checkSession();
+
+  const {
+    data: { subscription },
+  } = supabase.auth.onAuthStateChange(
+    (_event, session) => {
+      if (!session?.user) {
+        setIsLoggedIn(false);
+        setIsAdmin(false);
+      } else {
+        setIsLoggedIn(true);
+        void checkSession();
       }
-    );
+    }
+  );
 
-    return () => {
-      active = false;
-      subscription.unsubscribe();
-    };
-  }, []);
+  return () => {
+    active = false;
+    subscription.unsubscribe();
+  };
+}, []);
 
   const accountHref = isLoggedIn
     ? "/account"
@@ -371,6 +391,14 @@ export default function EcoHeader({ products }: Props) {
               </div>
             )}
           </div>
+          {isAdmin && (
+          <Link
+            href="/admin"
+            className="eco-admin-dashboard-link"
+          >
+            Admin Dashboard
+          </Link>
+        )}
 
           <Link
             className="icon-link"
